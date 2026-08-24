@@ -94,6 +94,14 @@
   }
   .row{display:flex; justify-content:space-between; align-items:center;}
 
+  .picker-row{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;}
+  .pick-btn{
+    font-family:'Space Mono',monospace; font-size:11px; text-transform:uppercase; letter-spacing:.03em;
+    background:none; border:1px solid var(--line); color:var(--chalk-dim);
+    padding:8px 10px; border-radius:3px; cursor:pointer; min-height:36px;
+  }
+  .pick-btn.active{background:var(--gold); color:var(--pitch); border-color:var(--gold); font-weight:700;}
+
   .session-header{display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:10px;}
   .session-badge{font-family:'Space Mono',monospace; font-size:11px; color:var(--chalk-dim); text-transform:uppercase; letter-spacing:.06em;}
   .complete-btn{
@@ -274,6 +282,11 @@
 
   <section id="tab-today">
     <div class="card">
+      <div class="card-title">What Are You Doing Today?</div>
+      <div class="picker-row" id="session-picker"></div>
+      <div class="sub">Tap a session to log it — every day is open, train as many days a week as you want.</div>
+    </div>
+    <div class="card">
       <div class="session-header">
         <div>
           <div class="card-title" style="margin-bottom:2px;" id="today-title">Session</div>
@@ -300,7 +313,7 @@
     <div class="card">
       <div class="card-title">This Week's Lineup</div>
       <div class="sheet" id="week-sheet"></div>
-      <div class="sub">Tap a session to mark it done. Open Today for the exercises.</div>
+      <div class="sub">Tap a day once you've picked and logged a session on it.</div>
     </div>
   </section>
 
@@ -353,16 +366,8 @@
 const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 
 // Calisthenics + mobility hybrid: 3 calisthenics days, 1 dedicated flow day, Thu stays HIIT
-const DAY_TYPE = {
-  Monday: 'PUSH',
-  Tuesday: 'MOBILITY',
-  Wednesday: 'PULL',
-  Thursday: 'HIIT',
-  Friday: 'LEGS',
-  Saturday: 'REST',
-  Sunday: 'REST'
-};
-
+// No fixed weekday schedule — every day is picked manually, so training 4, 5, or 7 days
+// a week all work the same way with no changes needed.
 const SESSION_LABEL = {
   PUSH: 'Calisthenics — Push',
   PULL: 'Calisthenics — Pull',
@@ -370,6 +375,9 @@ const SESSION_LABEL = {
   MOBILITY: 'Mobility Flow',
   HIIT: 'HIIT / Conditioning',
   REST: 'Rest'
+};
+const SESSION_SHORT = {
+  PUSH: 'Push', PULL: 'Pull', LEGS: 'Legs', MOBILITY: 'Mobility', HIIT: 'HIIT', REST: 'Rest'
 };
 
 // type: 'reps' (log rep count) or 'hold' (log seconds)
@@ -461,10 +469,16 @@ const RECIPES = [
 let state = {
   training: {},
   workouts: {},   // { 'YYYY-MM-DD': { type, exercises:{name:[{value,unit}]}, finisher:{name:bool}, flow:{name:bool}, hiitNotes:'' } }
+  overrides: {},   // { 'YYYY-MM-DD': 'PUSH'|'PULL'|'LEGS'|'MOBILITY'|'HIIT'|'REST' } — manual swap for a given date
   diet: {},
   weight: [],
   targets: {kcal:2350, protein:185}
 };
+
+function typeForDate(d){
+  const key = todayKey(d);
+  return state.overrides[key] || null; // null = not chosen yet
+}
 
 function pad(n){ return n<10 ? '0'+n : ''+n; }
 function todayKey(d=new Date()){ return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
@@ -579,24 +593,49 @@ function formatSet(s){
 function renderToday(){
   const now = new Date();
   const dayName = DAYS[now.getDay()];
-  const type = DAY_TYPE[dayName];
+  const type = typeForDate(now);
   const key = todayKey();
   const done = !!state.training[key];
 
-  document.getElementById('today-title').textContent = SESSION_LABEL[type];
+  document.getElementById('today-title').textContent = type ? SESSION_LABEL[type] : 'Not set';
   document.getElementById('today-badge').textContent = dayName;
 
   const completeBtn = document.getElementById('complete-toggle');
   completeBtn.textContent = done ? 'Done ✓' : 'Mark done';
   completeBtn.classList.toggle('done', done);
-  completeBtn.style.display = type==='REST' ? 'none' : 'inline-block';
+  completeBtn.style.display = (type && type!=='REST') ? 'inline-block' : 'none';
   completeBtn.onclick = ()=>{ state.training[key] = !state.training[key]; saveState(); renderToday(); };
 
+  // Session picker — every day starts blank, pick whatever you're actually doing.
+  // No cap on how many days you use this, so 5- or 7-day weeks work exactly the same way.
+  const pickerEl = document.getElementById('session-picker');
+  const options = ['PUSH','PULL','LEGS','MOBILITY','HIIT','REST'];
+  pickerEl.innerHTML = options.map(t=>`
+    <button class="pick-btn ${t===type?'active':''}" data-type="${t}">${SESSION_SHORT[t]}</button>
+  `).join('');
+  pickerEl.querySelectorAll('.pick-btn').forEach(btn=>{
+    btn.onclick = ()=>{
+      const chosen = btn.dataset.type;
+      if(chosen === type){
+        delete state.overrides[key]; // tap the active one again to clear it back to "not set"
+      } else {
+        state.overrides[key] = chosen;
+      }
+      saveState(); renderToday(); renderWeek();
+    };
+  });
+
   const container = document.getElementById('today-session');
+
+  if(!type){
+    container.innerHTML = '<div class="empty">Nothing picked for today yet — choose a session above.</div>';
+    return;
+  }
 
   if(type==='REST'){
     container.innerHTML = '<div class="empty">Rest day. No session logged.</div>';
     return;
+
   }
 
   if(type==='HIIT'){
@@ -810,16 +849,18 @@ function renderWeek(){
   const el = document.getElementById('week-sheet');
   el.innerHTML = dates.map(d=>{
     const dayName = DAYS[d.getDay()];
-    const type = DAY_TYPE[dayName];
+    const type = typeForDate(d);
     const key = todayKey(d);
     const done = !!state.training[key];
     const isRest = type==='REST';
+    const isUnset = !type;
+    const label = isUnset ? 'Not set' : SESSION_LABEL[type];
     return `
-      <div class="slot ${done?'done':''} ${isRest?'rest':''}" data-key="${key}" data-rest="${isRest}">
-        <div class="num">${done?'✓':(isRest?'':'—')}</div>
+      <div class="slot ${done?'done':''} ${(isRest||isUnset)?'rest':''}" data-key="${key}" data-rest="${(isRest||isUnset)}">
+        <div class="num">${done?'✓':((isRest||isUnset)?'':'—')}</div>
         <div class="day">${dayName.slice(0,3)}</div>
-        <div class="type">${SESSION_LABEL[type]}</div>
-        <div class="check">${isRest?'':(done?'DONE':'TAP')}</div>
+        <div class="type">${label}</div>
+        <div class="check">${(isRest||isUnset)?'':(done?'DONE':'TAP')}</div>
       </div>
     `;
   }).join('');
