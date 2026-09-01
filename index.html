@@ -373,11 +373,12 @@ const SESSION_LABEL = {
   PULL: 'Calisthenics — Pull',
   LEGS: 'Calisthenics — Legs & Core',
   MOBILITY: 'Mobility Flow',
+  TAICHI: 'Tai Chi Flow',
   HIIT: 'HIIT / Conditioning',
   REST: 'Rest'
 };
 const SESSION_SHORT = {
-  PUSH: 'Push', PULL: 'Pull', LEGS: 'Legs', MOBILITY: 'Mobility', HIIT: 'HIIT', REST: 'Rest'
+  PUSH: 'Push', PULL: 'Pull', LEGS: 'Legs', MOBILITY: 'Mobility', TAICHI: 'Tai Chi', HIIT: 'HIIT', REST: 'Rest'
 };
 
 // type: 'reps' (log rep count) or 'hold' (log seconds)
@@ -422,12 +423,17 @@ const FINISHERS = {
 };
 
 // Dynamic (not static) warm-up before calisthenics — keeps power output intact, unlike static holds pre-session
+// Standard warm-up before every session — 9 moves, 60s each = 9 minutes
 const WARMUP = [
-  'Arm circles — forward & back, 20 each',
-  'Cat-cow flow — 10 reps',
-  "World's greatest stretch — 5/side",
-  'Leg swings — front/back & side/side, 10/side',
-  'Bodyweight squats — 10 reps'
+  {name:'Lymphatic hops (gentle bounce on the spot)', dur:'60s'},
+  {name:'Body waves (roll the spine top to bottom)', dur:'60s'},
+  {name:'Trunk twists', dur:'60s'},
+  {name:'Arm swings (side to side, loose)', dur:'60s'},
+  {name:'Dead arm swings (shake arms loose)', dur:'60s'},
+  {name:'Golf swings (rotational, low and controlled)', dur:'60s'},
+  {name:'Marching in place, knees high', dur:'60s'},
+  {name:'Ballet squats (plié, heels lifted)', dur:'60s'},
+  {name:'Horse stance hold', dur:'60s'}
 ];
 
 const MOBILITY_FLOW = [
@@ -436,6 +442,21 @@ const MOBILITY_FLOW = [
   {name:'Shoulder & spine flow (cat-cow, thread the needle, thoracic rotations)', dur:'~8 min'},
   {name:'Deep squat hold + ankle mobility', dur:'~5 min'}
 ];
+
+const TAICHI_FLOW = [
+  {name:'Lymphatic hops (gentle bounce on the spot)', dur:'1-2 min'},
+  {name:'Body waves (roll the spine top to bottom)', dur:'10 reps'},
+  {name:'Trunk twists', dur:'20 reps'},
+  {name:'Arm swings (side to side, loose)', dur:'20 reps'},
+  {name:'Dead arm swings (shake arms loose)', dur:'1 min'},
+  {name:'Golf swings (rotational, low and controlled)', dur:'10/side'},
+  {name:'Marching in place, knees high', dur:'1 min'},
+  {name:'Ballet squats (plié, heels lifted)', dur:'10 reps'},
+  {name:'Horse stance hold', dur:'30-45s'}
+];
+
+// Flow-style sessions — a checklist rather than weighted sets, same rendering pattern for both
+const FLOWS = { MOBILITY: MOBILITY_FLOW, TAICHI: TAICHI_FLOW };
 
 const HIIT_DESC = '6-8 rounds: 30s hard effort (bike, rower, or shuttle runs) / 90s easy recovery. Warm up 5 min easy first.';
 
@@ -575,6 +596,36 @@ function ensureWorkoutEntry(key, type){
   return state.workouts[key];
 }
 
+function warmupHtml(entry){
+  return `
+    <div class="exercise">
+      <div class="ex-head"><div class="ex-name">Warm-Up (9 min)</div></div>
+      <div class="flow-list" style="margin-top:8px;">
+        ${WARMUP.map(item=>{
+          const doneItem = !!entry.warmup[item.name];
+          return `
+            <div class="flow-item ${doneItem?'done':''}" data-wname="${item.name}">
+              <div class="box">${doneItem?'✓':''}</div>
+              <div class="txt">${item.name}</div>
+              <div class="dur">${item.dur}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function attachWarmupHandlers(container, entry){
+  container.querySelectorAll('[data-wname]').forEach(el=>{
+    el.onclick = ()=>{
+      const name = el.dataset.wname;
+      entry.warmup[name] = !entry.warmup[name];
+      saveState(); renderToday();
+    };
+  });
+}
+
 function lastSetFor(name, beforeKey){
   const dates = Object.keys(state.workouts).filter(k=>k<beforeKey).sort().reverse();
   for(const d of dates){
@@ -609,7 +660,7 @@ function renderToday(){
   // Session picker — every day starts blank, pick whatever you're actually doing.
   // No cap on how many days you use this, so 5- or 7-day weeks work exactly the same way.
   const pickerEl = document.getElementById('session-picker');
-  const options = ['PUSH','PULL','LEGS','MOBILITY','HIIT','REST'];
+  const options = ['PUSH','PULL','LEGS','MOBILITY','TAICHI','HIIT','REST'];
   pickerEl.innerHTML = options.map(t=>`
     <button class="pick-btn ${t===type?'active':''}" data-type="${t}">${SESSION_SHORT[t]}</button>
   `).join('');
@@ -640,10 +691,11 @@ function renderToday(){
 
   if(type==='HIIT'){
     const entry = ensureWorkoutEntry(key, 'HIIT');
-    container.innerHTML = `
+    container.innerHTML = warmupHtml(entry) + `
       <div class="hiit-desc">${HIIT_DESC}</div>
       <textarea id="hiit-notes" rows="2" placeholder="Notes (rounds completed, how it felt)">${entry.hiitNotes||''}</textarea>
     `;
+    attachWarmupHandlers(container, entry);
     document.getElementById('hiit-notes').oninput = (e)=>{
       entry.hiitNotes = e.target.value;
       saveState();
@@ -651,11 +703,14 @@ function renderToday(){
     return;
   }
 
-  if(type==='MOBILITY'){
-    const entry = ensureWorkoutEntry(key, 'MOBILITY');
-    container.innerHTML = `
+  if(FLOWS[type]){
+    const entry = ensureWorkoutEntry(key, type);
+    const flowList = FLOWS[type];
+    const notePlaceholder = type==='TAICHI' ? 'Notes (how it felt, balance, energy)' : 'Notes (how the range felt, tight spots)';
+    const skipWarmup = type==='TAICHI'; // it IS the warm-up list, no need to repeat it
+    container.innerHTML = (skipWarmup ? '' : warmupHtml(entry)) + `
       <div class="flow-list">
-        ${MOBILITY_FLOW.map(item=>{
+        ${flowList.map(item=>{
           const doneItem = !!entry.flow[item.name];
           return `
             <div class="flow-item ${doneItem?'done':''}" data-name="${item.name}">
@@ -666,8 +721,9 @@ function renderToday(){
           `;
         }).join('')}
       </div>
-      <textarea id="hiit-notes" rows="2" placeholder="Notes (how the range felt, tight spots)">${entry.hiitNotes||''}</textarea>
+      <textarea id="hiit-notes" rows="2" placeholder="${notePlaceholder}">${entry.hiitNotes||''}</textarea>
     `;
+    if(!skipWarmup) attachWarmupHandlers(container, entry);
     container.querySelectorAll('.flow-item').forEach(el=>{
       el.onclick = ()=>{
         const name = el.dataset.name;
@@ -740,32 +796,10 @@ function renderToday(){
     </div>
   `;
 
-  const warmupHtml = `
-    <div class="exercise">
-      <div class="ex-head"><div class="ex-name">Warm-Up (~5 min)</div></div>
-      <div class="flow-list" style="margin-top:8px;">
-        ${WARMUP.map(name=>{
-          const doneItem = !!entry.warmup[name];
-          return `
-            <div class="flow-item ${doneItem?'done':''}" data-wname="${name}">
-              <div class="box">${doneItem?'✓':''}</div>
-              <div class="txt">${name}</div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    </div>
-  `;
+  const warmupBlock = warmupHtml(entry);
+  container.innerHTML = warmupBlock + exercisesHtml + finisherHtml;
 
-  container.innerHTML = warmupHtml + exercisesHtml + finisherHtml;
-
-  container.querySelectorAll('[data-wname]').forEach(el=>{
-    el.onclick = ()=>{
-      const name = el.dataset.wname;
-      entry.warmup[name] = !entry.warmup[name];
-      saveState(); renderToday();
-    };
-  });
+  attachWarmupHandlers(container, entry);
 
   container.querySelectorAll('.ex-name-wrap').forEach(el=>{
     el.onclick = ()=>{
